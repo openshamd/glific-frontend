@@ -42,7 +42,11 @@ export interface ListIconProps {
   selected?: boolean;
 }
 
+import CloseIcon from '@mui/icons-material/Close';
+
 const RenderIcon = ({ component: Component, color }: any) => <Component color={color} />;
+
+//... Add a function to remove files without API
 
 export const ListIcon = ({ icon = '', selected = false, count }: ListIconProps) => {
   const stringsToIcons: { [iconName: string]: any } = {
