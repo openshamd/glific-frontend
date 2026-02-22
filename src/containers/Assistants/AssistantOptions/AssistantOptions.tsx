@@ -1,11 +1,11 @@
 import { useMutation, useQuery } from '@apollo/client';
 import { Button, CircularProgress, IconButton, Slider, Typography } from '@mui/material';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import AddIcon from 'assets/images/AddGreenIcon.svg?react';
 import DatabaseIcon from 'assets/images/database.svg?react';
-import DeleteIcon from 'assets/images/icons/Delete/Red.svg?react';
+import CloseIcon from 'assets/images/icons/Close.svg?react';
 import FileIcon from 'assets/images/FileGreen.svg?react';
 import UploadIcon from 'assets/images/icons/UploadIcon.svg?react';
 
@@ -13,11 +13,7 @@ import { DialogBox } from 'components/UI/DialogBox/DialogBox';
 import HelpIcon from 'components/UI/HelpIcon/HelpIcon';
 import { setErrorMessage, setNotification } from 'common/notification';
 
-import {
-  ADD_FILES_TO_FILE_SEARCH,
-  REMOVE_FILES_FROM_ASSISTANT,
-  UPLOAD_FILE_TO_OPENAI,
-} from 'graphql/mutations/Assistant';
+import { ADD_FILES_TO_FILE_SEARCH, UPLOAD_FILE_TO_OPENAI } from 'graphql/mutations/Assistant';
 
 import { GET_ASSISTANT_FILES } from 'graphql/queries/Assistant';
 
@@ -28,35 +24,53 @@ interface AssistantOptionsProps {
   setOptions: any;
 }
 
+type AssistantFile = {
+  fileId: string;
+  filename: string;
+  attached?: boolean;
+};
+
 const temperatureInfo =
   'Controls randomness: Lowering results in less random completions. As the temperature approaches zero, the model will become deterministic and repetitive.';
 const filesInfo =
   'Enables the assistant with knowledge from files that you or your users upload. Once a file is uploaded, the assistant automatically decides when to retrieve content based on user requests.';
 export const AssistantOptions = ({ currentId, options, setOptions }: AssistantOptionsProps) => {
   const [showUploadDialog, setShowUploadDialog] = useState(false);
-  const [files, setFiles] = useState<any[]>([]);
+  const [files, setFiles] = useState<AssistantFile[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const { t } = useTranslation();
 
   const [uploadFileToOpenAi] = useMutation(UPLOAD_FILE_TO_OPENAI);
   const [addFilesToFileSearch, { loading: addingFiles }] = useMutation(ADD_FILES_TO_FILE_SEARCH);
-  const [removeFile] = useMutation(REMOVE_FILES_FROM_ASSISTANT);
 
   const { refetch, data } = useQuery(GET_ASSISTANT_FILES, {
     variables: { assistantId: currentId },
-    onCompleted: ({ assistant }) => {
-      if (assistant.assistant.vectorStore) {
-        const attachedFiles = assistant.assistant.vectorStore.files;
-        setFiles([...files, ...attachedFiles.map((item: any) => ({ ...item, attached: true }))]);
-      }
-    },
   });
+
+  useEffect(() => {
+    const vectorStoreFiles = data?.assistant.assistant.vectorStore?.files ?? [];
+    setFiles(
+      vectorStoreFiles.map((item: AssistantFile) => ({
+        fileId: item.fileId,
+        filename: item.filename,
+        attached: true,
+      }))
+    );
+  }, [data]);
+
+  const uniqueFiles = useMemo(
+    () =>
+      files.filter(
+        (file, index, self) => file.fileId && self.findIndex((item) => item.fileId === file.fileId) === index
+      ),
+    [files]
+  );
 
   const handleFileChange = (event: any) => {
     const inputFiles = event.target.files;
     let errorMessages: any = [];
-    let uploadedFiles: any = [];
+    let uploadedFiles: AssistantFile[] = [];
     setLoading(true);
 
     if (inputFiles.length === 0) return;
@@ -95,7 +109,7 @@ export const AssistantOptions = ({ currentId, options, setOptions }: AssistantOp
   };
 
   const uplaodFile = async (file: any) => {
-    let uploadedFile;
+    let uploadedFile: AssistantFile | undefined;
     let error = null;
 
     await uploadFileToOpenAi({
@@ -116,42 +130,26 @@ export const AssistantOptions = ({ currentId, options, setOptions }: AssistantOp
     return { uploadedFile, error };
   };
 
-  const handleRemoveFile = (file: any) => {
-    if (file.attached) {
-      removeFile({
-        variables: {
-          fileId: file.fileId,
-          removeAssistantFileId: currentId,
-        },
-        onCompleted: () => {
-          refetch();
-        },
-      });
-    }
-    setFiles(files.filter((fileItem) => fileItem.fileId !== file.fileId));
-    setNotification('File removed from assistant!', 'success');
+  const handleRemoveFile = (file: AssistantFile) => {
+    setFiles((prevFiles) => prevFiles.filter((fileItem) => fileItem.fileId !== file.fileId));
+    setNotification('File removed. Click Save to apply changes.', 'info');
   };
 
-  const handleFileUpload = () => {
-    const filesToUpload = files.filter((item) => !item.attached);
-    if (filesToUpload.length > 0) {
-      addFilesToFileSearch({
-        variables: {
-          addAssistantFilesId: currentId,
-          mediaInfo: files.filter((item) => !item.attached),
-        },
-        onCompleted: () => {
-          setNotification('Files added to assistant!', 'success');
-          setShowUploadDialog(false);
-          refetch();
-        },
-        onError: (error) => {
-          setErrorMessage(error);
-        },
-      });
-    } else {
-      setShowUploadDialog(false);
-    }
+  const handleFileSave = () => {
+    addFilesToFileSearch({
+      variables: {
+        addAssistantFilesId: currentId,
+        mediaInfo: uniqueFiles.map(({ fileId, filename }) => ({ fileId, filename })),
+      },
+      onCompleted: () => {
+        setNotification('Files saved to assistant!', 'success');
+        setShowUploadDialog(false);
+        refetch();
+      },
+      onError: (error) => {
+        setErrorMessage(error);
+      },
+    });
   };
 
   let dialog;
@@ -161,9 +159,9 @@ export const AssistantOptions = ({ currentId, options, setOptions }: AssistantOp
         open={showUploadDialog}
         title={t('Manage Files')}
         handleCancel={() => setShowUploadDialog(false)}
-        buttonOk="Add"
+        buttonOk={t('Save')}
         fullWidth
-        handleOk={handleFileUpload}
+        handleOk={handleFileSave}
         disableOk={addingFiles || loading}
         buttonOkLoading={addingFiles || loading}
       >
@@ -186,16 +184,16 @@ export const AssistantOptions = ({ currentId, options, setOptions }: AssistantOp
               />
             </div>
           </Button>
-          {files.length > 0 && (
+          {uniqueFiles.length > 0 && (
             <div className={styles.FileList}>
-              {files.map((file, index) => (
+              {uniqueFiles.map((file, index) => (
                 <div data-testid="fileItem" className={styles.File} key={index}>
                   <div>
                     <FileIcon />
                     <span>{file.filename}</span>
                   </div>
                   <IconButton data-testid="deleteFile" onClick={() => handleRemoveFile(file)}>
-                    <DeleteIcon />
+                    <CloseIcon />
                   </IconButton>
                 </div>
               ))}
@@ -230,7 +228,14 @@ export const AssistantOptions = ({ currentId, options, setOptions }: AssistantOp
               }}
             />
           </Typography>
-          <Button data-testid="addFiles" onClick={() => setShowUploadDialog(true)} variant="outlined">
+          <Button
+            data-testid="addFiles"
+            onClick={() => {
+              refetch();
+              setShowUploadDialog(true);
+            }}
+            variant="outlined"
+          >
             <AddIcon />
             {t('Manage Files')}
           </Button>
